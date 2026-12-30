@@ -1,0 +1,54 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ledger Replay</title>
+<style>
+*{box-sizing:border-box}body{background:#f3f6fa;color:#152b43;font:16px system-ui;margin:6vh auto;padding:0 5%;max-width:990px}
+header,section,article,form{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+small{color:#50647a}h1{letter-spacing:-1.5px}section{background:#102b40;color:white;border-radius:20px;padding:28px;margin:14px 0 22px}strong{display:block;font-size:26px;margin-top:5px}
+button,input{font:inherit;border-radius:9px;border:1px solid #ccd5e0;padding:10px 15px;background:white;color:inherit}
+button{cursor:pointer;font-weight:600}button:hover{border-color:#047867}button:disabled{opacity:.5;cursor:default}
+form button:first-of-type{background:#067464;color:white}input{width:115px}article{border-top:1px solid #d7dfe8;padding:15px 0}p{line-height:1.5}#status{color:#006350}#balance{color:#80eed3}
+</style>
+<header><h1>Ledger Replay</h1><small>LOCAL DEMO · SIMULATED INR</small></header>
+<section><div>Wallet<strong id="wallet"></strong></div><div>Merchant<strong id="merchant"></strong></div><div>Net change<strong id="balance"></strong></div></section>
+<form><label>Amount ₹ <input id="sum" type="number" required min=".01" max="1000" step=".01" value="125"></label><button>Pay merchant</button><button type="button" id="retry" disabled>Retry last payment</button></form>
+<p id="status" role="status">Pay once, then retry to see how the same request key prevents a second debit.</p>
+<h2>Transaction history</h2><div id="rows"></div>
+<script>
+const el=id=>document.getElementById(id);
+const money=n=>(n/100).toLocaleString('en-IN',{style:'currency',currency:'INR'});
+let last;
+async function refresh(){
+ const data=await (await fetch('/api/ledger')).json();
+ el('wallet').textContent=money(data.wallet);
+ el('merchant').textContent=money(data.merchant);
+ el('balance').textContent=money(data.net);
+ el('rows').textContent=data.history.length?'':'No transfers yet.';
+ const reversed=new Set(data.history.map(t=>t.original));
+ for(const t of data.history){
+  const row=document.createElement('article');
+  row.textContent='#'+t.id+' · '+(t.original?'Reversal of #'+t.original:'Payment')+' · '+money(t.amount);
+  const date=document.createElement('small');
+  date.textContent=t.created+' UTC'; row.append(date);
+  if(!t.original && !reversed.has(t.id)){
+   const btn=document.createElement('button');btn.textContent='Reverse';
+   btn.onclick=()=>submitEntry({key:crypto.randomUUID(),body:{original:t.id}});row.append(btn);
+  }else row.append(t.original?'Returned':'Reversed');
+  el('rows').append(row);
+ }
+}
+async function submitEntry({key,body}){
+ try{
+ const response=await fetch('/api/transfers',{method:'POST',headers:{'Content-Type':'application/json','Idempotency-Key':key},body:JSON.stringify(body)});
+ const result=await response.json();
+ el('status').textContent=result.error || (result.replayed?'Reused #'+result.id+' · No additional debit.':'Recorded #'+result.id+' · '+(body.original?'Funds returned.':'Payment complete.'));
+ await refresh();
+ }catch{el('status').textContent='Connection lost. Check history before creating a new payment.'}
+}
+document.querySelector('form').onsubmit=e=>{
+ e.preventDefault();
+ last={key:crypto.randomUUID(),body:{amount:Math.round(Number(el('sum').value)*100)}};
+ el('retry').disabled=false;submitEntry(last);
+};
+el('retry').onclick=()=>submitEntry(last);
+refresh();
+</script></html>
